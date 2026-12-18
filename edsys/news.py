@@ -120,7 +120,7 @@ def stock_news(stocks):
     for s in stocks:
         items = []
         try:
-            xml = HTTP.get(YAHOO, {"s": s["ticker"], "region": "US", "lang": "en-US"}, kind="text", ttl=3 * 3600)
+            xml = HTTP.get(YAHOO, {"s": s["ticker"], "region": "US", "lang": "en-US"}, kind="text", ttl=3 * 3600, tries=2)
             items = _parse_rss(xml, "Yahoo Finance")
         except Exception:
             pass
@@ -149,7 +149,7 @@ def crypto_news(coins):
     raw, ok = [], 0
     for name, url in CRYPTO_FEEDS.items():
         try:
-            raw += _parse_rss(HTTP.get(url, kind="text", ttl=1800), name)
+            raw += _parse_rss(HTTP.get(url, kind="text", ttl=1800, tries=1), name)
             ok += 1
         except Exception as e:
             log(f"  flux {name}: {e}")

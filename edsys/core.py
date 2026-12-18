@@ -113,7 +113,7 @@ class Http:
         self.s.headers["User-Agent"] = ("Mozilla/5.0 (X11; Linux x86_64) "
                                         "edsys-research/1.0 (+https://github.com)")
         self.last = {}
-        self.intervals = {"api.coingecko.com": 2.6 if not os.environ.get("COINGECKO_DEMO_KEY") else 2.1,
+        self.intervals = {"api.coingecko.com": 6.5 if not os.environ.get("COINGECKO_DEMO_KEY") else 2.2,
                           "feeds.finance.yahoo.com": 0.6, "news.google.com": 1.5,
                           "en.wikipedia.org": 0.5}
 

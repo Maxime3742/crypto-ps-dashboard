@@ -1,5 +1,6 @@
 """Collecte crypto : CoinGecko (marché, historique, dérivés, tendances), DefiLlama (TVL, revenus,
 volumes DEX, chaînes), alternative.me (Fear & Greed). Historique conservé localement."""
+import os
 import time
 from datetime import datetime, timezone
 
@@ -59,6 +60,8 @@ def update_histories(coins):
     HIST_DIR.mkdir(parents=True, exist_ok=True)
     today = pd.Timestamp(datetime.now(timezone.utc).date())
     budget, filled, failed = CFG["universe"]["crypto_backfill_per_run"], 0, 0
+    if not os.environ.get("COINGECKO_DEMO_KEY"):
+        budget = min(budget, 25)   # sans clé, CoinGecko limite fortement
     # Priorité aux plus grosses capitalisations sans historique, puis aux historiques trop vieux.
     need = [c for c in coins if not _hist_path(c["id"]).exists()]
     stale = []
@@ -69,7 +72,7 @@ def update_histories(coins):
     for c in (need + stale)[:budget]:
         try:
             d = HTTP.get(f"{CG}/coins/{c['id']}/market_chart",
-                         {"vs_currency": "usd", "days": 365, "interval": "daily"}, ttl=20 * 3600)
+                         {"vs_currency": "usd", "days": 365, "interval": "daily"}, ttl=20 * 3600, tries=2)
             rows = {}
             for key, col in (("prices", "price"), ("total_volumes", "volume"), ("market_caps", "mcap")):
                 for ts, v in d.get(key, []):
