@@ -1,0 +1,65 @@
+# Configuration du système de détection précoce (recherche uniquement)
+# Tous les poids, seuils et limites sont ici : modifie-les puis relance.
+
+alerts:
+  watch: 50          # WATCH : 50–64
+  interesting: 65    # INTERESTING : 65–79
+  high: 80           # HIGH CONVICTION SETUP : 80–100
+  # Un seul indicateur ne suffit jamais : nombre minimum de composantes
+  # "fortes" (≥ 40 % de leur maximum) pour dépasser un plafond.
+  strong_share: 0.40
+  min_strong_for_interesting: 3   # sinon score plafonné à 64
+  min_strong_for_watch: 2         # sinon score plafonné à 49
+  dedupe_days: 7
+
+weights:
+  stock:
+    volume: 20
+    fundamentals: 25
+    technical: 20
+    relative_strength: 15
+    analysts: 10
+    news: 10
+  crypto:
+    volume_liquidity: 15
+    onchain: 20
+    technical: 20
+    catalysts: 20
+    flows_derivatives: 15
+    sentiment: 10
+
+risk:
+  max_penalty: 30
+  stock_min_dollar_volume: 2000000      # $/jour (médiane 20 j)
+  crypto_min_volume: 1000000            # $/24 h
+  crypto_wash_turnover: 1.0             # volume 24 h / capitalisation
+  stock_max_ret5: 0.25
+  stock_max_ret20: 0.50
+  crypto_max_ret5: 0.35
+  crypto_max_ret20: 0.80
+  crypto_min_circ_ratio: 0.35           # capi / FDV
+  funding_hot: 0.0005                   # 0,05 % par 8 h
+  vol_multiple: 3.0                     # volatilité > 3× la médiane de l'univers
+
+universe:
+  stock_indices: [SP500, NDX100, CAC40, DAX40, FTSE100, AEX25, IBEX35, FTSEMIB, SMI]
+  crypto_top_n: 250
+  crypto_backfill_per_run: 45           # historiques CoinGecko téléchargés par passage
+  stock_fundamentals_top: 80            # candidats analysés en profondeur chaque jour
+  stock_news_top: 60
+
+schedule_hours:
+  stocks: 20         # rafraîchir les actions si plus vieilles que 20 h
+  backtest: 72       # relancer le backtest tous les 3 jours
+
+backtest:
+  horizons_days: [1, 3, 7, 14, 30]
+  stock_rows: {1: 1, 3: 3, 7: 5, 14: 10, 30: 21}   # jours de bourse
+  cost_stock: 0.002     # aller-retour estimé
+  cost_crypto: 0.006
+  cooldown_rows: 10     # pas de nouveau signal sur le même actif pendant 10 lignes
+  train_rows: 250
+  test_rows: 60
+  thresholds: [45, 50, 55, 60, 65, 70, 75, 80]
+  big_move_stock: 0.25   # hausse de +25 % en 30 j = "grosse hausse"
+  big_move_crypto: 0.60

@@ -1,34 +1,64 @@
-name: Mise a jour du tableau de bord
+name: Mise a jour du systeme de detection
 
 on:
   schedule:
-    - cron: "17 * * * *"   # toutes les heures, a la 17e minute
-  workflow_dispatch:        # bouton "Run workflow" pour lancer a la main
+    - cron: "17 * * * *"          # toutes les heures, a la 17e minute
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: "auto, all, crypto, stocks, backtest (separes par des virgules)"
+        default: "auto"
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: edsys
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Generer la page
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Restaurer les donnees
+        uses: actions/cache/restore@v4
+        with:
+          path: .store
+          key: edsys-store-${{ github.run_id }}
+          restore-keys: edsys-store-
+      - name: Collecte, scores, alertes, backtest
         env:
           TZ: Europe/Paris
           COINGECKO_DEMO_KEY: ${{ secrets.COINGECKO_DEMO_KEY }}
+        run: python run.py --tasks "${{ github.event.inputs.tasks || 'auto' }}"
+      - name: Tableau P/S (ancienne page)
+        if: always()
+        continue-on-error: true
+        env:
+          COINGECKO_DEMO_KEY: ${{ secrets.COINGECKO_DEMO_KEY }}
+        run: python crypto_ps_dashboard.py --no-open --out _site/ps.html
+      - name: Sauvegarder les donnees
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .store
+          key: edsys-store-${{ github.run_id }}
+      - name: Enregistrer l'historique des alertes
+        if: always()
         run: |
-          mkdir -p _site
-          python crypto_ps_dashboard.py --no-open --out _site/index.html
+          git config user.name "edsys-bot"
+          git config user.email "edsys-bot@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet || (git commit -m "Donnees $(date -u +%Y-%m-%dT%H:%MZ)" && git push)
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
