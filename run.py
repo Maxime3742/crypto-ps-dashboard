@@ -43,11 +43,20 @@ def run_crypto():
     C, V, M = crypto.crypto_panels(coins)
     llama = step("DefiLlama", crypto.defillama, default={"protocols": {}, "chains": {}, "fees": {}, "dex": {}})
     deriv = step("Dérivés", crypto.derivatives, default={})
-    snaps = crypto.update_snapshots(deriv, llama)
+    det = {}
+    if not C.empty:
+        from edsys import features as F
+        f = F.compute(C, V, C["bitcoin"] if "bitcoin" in C else None)
+        W = CFG["weights"]["crypto"]
+        pts = (F.volume_points(f, W["volume_liquidity"]) + F.technical_points(f, W["technical"])).iloc[-1]
+        top_mc = [c["id"] for c in coins[:25]]
+        cands = list(dict.fromkeys(list(pts.sort_values(ascending=False).head(35).index) + top_mc))
+        det = step("Développement et intérêt", crypto.details, cands, default={})
+    snaps = crypto.update_snapshots(deriv, llama, det)
     trend = step("Tendances", crypto.trending, default=[])
     fng = step("Fear & Greed", crypto.fear_greed, default=[])
     ev = step("Actualités crypto", news.crypto_news, coins, default=[])
-    return {"coins": coins, "C": C, "V": V, "llama": llama, "deriv": deriv, "snaps": snaps,
+    return {"coins": coins, "C": C, "V": V, "llama": llama, "deriv": deriv, "snaps": snaps, "det": det,
             "trend": trend, "fng": fng, "news": ev}
 
 
@@ -111,7 +120,7 @@ def main():
     if cr and not cr["C"].empty:
         btc = cr["C"]["bitcoin"] if "bitcoin" in cr["C"] else None
         res = step("Score crypto", score_crypto, cr["coins"], cr["C"], cr["V"], btc, cr["llama"], cr["deriv"],
-                   cr["snaps"], cr["trend"], cr["fng"], summ)
+                   cr["snaps"], cr["trend"], cr["fng"], summ, cr["det"])
         if res:
             assets += res[0]
             for cid in cr["C"].columns:

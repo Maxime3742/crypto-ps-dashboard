@@ -67,28 +67,43 @@ def price_volume_comp(key, label, mx, lv, i, src):
 
 
 def technical_comp(mx, lv, i, src):
+    W = F.TECH_W
     c = Comp("technical", "Structure technique", mx)
-    bbp, obv, ud = _v(lv["bb_pct"][i]), _v(lv["obv_slope"][i]), _v(lv["updown_vol"][i])
-    b20, b55, tight, vr1 = _v(lv["breakout20"][i]), _v(lv["breakout55"][i]), _v(lv["was_tight"][i]), _v(lv["vol_ratio1"][i])
-    a50, s, slope = _v(lv["above50"][i]), _v(lv["sma50_200"][i]), _v(lv["sma50_slope"][i])
+    g = lambda k: _v(lv[k][i])
+    bbp, obv, ud = g("bb_pct"), g("obv_slope"), g("updown_vol")
+    b20, b55, tight, vr1, vr5 = g("breakout20"), g("breakout55"), g("was_tight"), g("vol_ratio1"), g("vol_ratio5")
     if bbp is None:
         c.miss("moins de 60 jours d'historique")
+    early, rng40, r20 = g("early_breakout"), g("range40"), g("ret20")
+    if early:
+        vr = max(vr5 or 0, vr1 or 0)
+        c.add(early * W["early"] * mx, f"★ Configuration recherchée : {rng40 * 100:.0f} % d'amplitude sur 8 semaines, le prix sort "
+              f"du haut du couloir avec un volume {vr:.1f}× la normale, sans avoir encore explosé ({pct(r20, 0)} sur 20 j)",
+              src, "sortie_de_couloir")
     if bbp is not None and bbp < 0.5:
-        c.add(min(1, (1 - bbp) * 2) * 0.25 * mx if bbp < 0.5 else 0,
-              f"Consolidation : bandes de Bollinger dans les {bbp * 100:.0f} % les plus étroites sur 6 mois", src, "consolidation")
+        c.add(min(1, (1 - bbp) * 2) * W["squeeze"] * mx,
+              f"Compression : bandes de Bollinger parmi les {bbp * 100:.0f} % les plus étroites sur 6 mois", src, "consolidation")
+    if g("bb_expand"):
+        c.add(W["expansion"] * mx, "Expansion de volatilité après compression", src, "expansion")
     pr = min(1, ramp(obv, 0, 0.35) * 0.6 + ramp(ud, 1.0, 1.8) * 0.4)
-    c.add(pr * 0.20 * mx, f"Pression acheteuse : OBV {pct(obv, 0)} du volume 20 j", src, "accumulation")
+    c.add(pr * W["pressure"] * mx, f"Pression acheteuse : OBV {pct(obv, 0)} du volume 20 j", src, "accumulation")
     brk = min(1, ((b20 or 0) * min(1, ramp(vr1, 1.2, 2.5) * 0.7 + 0.3) + (b55 or 0) * 0.3) * (0.6 + 0.4 * (tight or 0)))
     if b20:
-        txt = "Cassure du plus haut 55 j" if b55 else "Cassure du plus haut 20 j"
+        txt = "Franchissement de la résistance 55 j" if b55 else "Franchissement de la résistance 20 j"
         txt += f" avec volume {vr1:.1f}×" if vr1 else ""
-        txt += " après consolidation" if tight else ""
-        c.add(brk * 0.30 * mx, txt, src, "cassure")
-    tr = (a50 or 0) * 0.4 + (s or 0) * 0.4 + (0.2 if (slope or 0) > 0 else 0)
-    parts = [p for p, ok in (("au-dessus de la moyenne 50 j", a50), ("moyenne 50 j > 200 j", s),
+        c.add(brk * W["breakout"] * mx, txt, src, "cassure")
+    x20, a20, a50, s, slope = g("cross20"), g("above20"), g("above50"), g("sma50_200"), g("sma50_slope")
+    tr = min(1, (x20 or 0) * 0.3 + (a20 or 0) * 0.15 + (a50 or 0) * 0.25 + (s or 0) * 0.15 + (0.15 if (slope or 0) > 0 else 0))
+    parts = [p for p, ok in (("repasse au-dessus de la moyenne 20 j", x20), ("au-dessus de la moyenne 20 j", a20 and not x20),
+                             ("au-dessus de la moyenne 50 j", a50), ("moyenne 50 j > 200 j", s),
                              ("moyenne 50 j orientée à la hausse", (slope or 0) > 0)) if ok]
     if parts:
-        c.add(tr * 0.25 * mx, "Tendance : " + ", ".join(parts), src, "tendance")
+        c.add(tr * W["trend"] * mx, "Tendance : " + ", ".join(parts), src, "tendance")
+    rz, rsi = g("rsi_zone"), g("rsi")
+    if rz:
+        c.add(rz * W["rsi"] * mx, f"RSI {rsi:.0f} : élan positif sans surchauffe (zone 50–70)", src, "rsi")
+    if g("macd_cross"):
+        c.add(W["macd"] * mx, "Croisement haussier du MACD (5 derniers jours)", src, "macd")
     return c
 
 
@@ -110,14 +125,28 @@ def risk_engine(kind, lv, i, extra, vola_median):
         flag(3, f"Suracheté (RSI {rsi:.0f})", "rsi")
     if vola and vola_median and vola > R["vol_multiple"] * vola_median:
         flag(4, f"Volatilité anormale ({vola * 100:.1f} %/j, {vola / vola_median:.1f}× la médiane)", "volatilite")
+    low_liq = False
     if kind == "stock":
         dv = _v(lv["dollar_vol"][i])
         if dv is not None and dv < R["stock_min_dollar_volume"]:
-            flag(8, f"Liquidité faible ({dv / 1e6:.1f} M$ échangés par jour)", "liquidite")
+            low_liq = True
+            flag(8, f"Liquidité faible ({dv / 1e6:.1f} M échangés par jour)", "liquidite")
+        mc = extra.get("mcap")
+        if mc is not None and mc < R["stock_min_mcap"]:
+            flag(5, f"Capitalisation faible ({mc / 1e6:.0f} M)", "petite_capi")
+        sp = extra.get("spread")
+        if sp is not None and sp > R["stock_max_spread"]:
+            flag(4, f"Écart achat-vente important ({sp * 100:.1f} %)", "spread")
+        sg = extra.get("shares_growth")
+        if sg is not None and sg > R["stock_max_share_growth"]:
+            flag(6, f"Nombre d'actions en circulation {pct(sg, 0)} ({extra.get('shares_basis', '')}) : dilution", "dilution_actions")
     else:
         vol, mcap, fdv = extra.get("volume"), extra.get("mcap"), extra.get("fdv")
         if vol is not None and vol < R["crypto_min_volume"]:
+            low_liq = True
             flag(8, f"Liquidité faible ({vol / 1e6:.2f} M$ sur 24 h)", "liquidite")
+        if mcap is not None and mcap < R["crypto_min_mcap"]:
+            flag(5, f"Capitalisation faible ({mcap / 1e6:.0f} M$)", "petite_capi")
         if vol and mcap and vol / mcap > R["crypto_wash_turnover"]:
             flag(6, f"Volume 24 h supérieur à la capitalisation ({vol / mcap:.1f}×) : volume artificiel possible", "wash")
         if mcap and fdv and mcap / fdv < R["crypto_min_circ_ratio"]:
@@ -125,6 +154,12 @@ def risk_engine(kind, lv, i, extra, vola_median):
         fr = extra.get("funding")
         if fr is not None and fr > R["funding_hot"]:
             flag(4, f"Financement des perpétuels élevé ({fr * 100:.3f} %/8 h) : positions acheteuses surchargées", "funding")
+    liq = _v(lv["dollar_vol"][i]) if kind == "stock" else extra.get("volume")
+    floor = R["stock_min_dollar_volume"] if kind == "stock" else R["crypto_min_volume"]
+    if (r20 or 0) > 1.0 and (low_liq or (liq is not None and liq < 5 * floor)):
+        flag(8, f"Hausse de {pct(r20, 0)} en 20 j sur un actif peu liquide : manipulation possible", "manipulation")
+    elif (r5 or 0) > mx5 and not extra.get("positive_catalysts") and low_liq:
+        flag(4, "Forte hausse sans actualité ni liquidité pour l'expliquer", "manipulation")
     for e in extra.get("negative_events", [])[:2]:
         flag(8 if e["importance"] >= 3 and e["credibility"] >= 0.6 else 4,
              f"Actualité négative : « {e['title'][:110]} » ({e['source']})", "news_negative")
@@ -185,32 +220,66 @@ def tier(score):
 # --------------------------------------------------------------------------
 # ACTIONS
 # --------------------------------------------------------------------------
+FX = {"USD": 1.0, "EUR": 1.08, "GBP": 1.27, "GBp": 0.0127, "CHF": 1.13}   # ordre de grandeur, pour comparer un contrat au CA
+
+
+def contract_ratio(event, fd):
+    """Taille d'une annonce rapportée au chiffre d'affaires annuel : un contrat de 500 M$ pour 100 M$ de CA = 5×."""
+    amt, rev = event.get("amount"), _v((fd or {}).get("totalRevenue"))
+    if not amt or not rev:
+        return None
+    a_usd = amt * FX.get(event.get("amount_cur") or "USD", 1.0)
+    r_usd = rev * FX.get((fd or {}).get("currency") or "USD", 1.0)
+    return a_usd / r_usd if r_usd else None
+
+
 def stock_fundamentals_comp(fd, news, mx):
     c = Comp("fundamentals", "Catalyseurs fondamentaux", mx)
     src = "Yahoo Finance"
     if not fd:
         c.miss("fondamentaux non analysés (hors des candidats du jour)")
     else:
-        rg, eg = _v(fd.get("revenueGrowth")), _v(fd.get("earningsGrowth") or fd.get("earningsQuarterlyGrowth"))
-        if rg is None:
-            c.miss("croissance du chiffre d'affaires")
-        c.add(ramp(rg, 0.05, 0.30) * 0.24 * mx, f"Chiffre d'affaires {pct(rg, 0)} sur un an", src, "croissance_ca")
-        c.add(ramp(eg, 0.05, 0.40) * 0.20 * mx, f"Bénéfices {pct(eg, 0)} sur un an", src, "croissance_benefices")
         su = _v(fd.get("last_surprise_pct"))
         if su is not None:
-            c.add(ramp(su, 2, 15) * 0.20 * mx, f"Derniers résultats {su:+.1f} % au-dessus du consensus" if su > 0
+            c.add(ramp(su, 2, 15) * 0.15 * mx, f"Derniers résultats {su:+.1f} % au-dessus du consensus" if su > 0
                   else f"✗ Derniers résultats {su:+.1f} % vs consensus", src, "surprise")
+        else:
+            c.miss("surprise des derniers résultats")
+        rg = _v(fd.get("rev_yoy_q")) if fd.get("rev_yoy_q") is not None else _v(fd.get("revenueGrowth"))
+        if rg is None:
+            c.miss("croissance du chiffre d'affaires")
+        c.add(ramp(rg, 0.05, 0.30) * 0.12 * mx, f"Chiffre d'affaires {pct(rg, 0)} sur un an", src, "croissance_ca")
+        acc = _v(fd.get("rev_accel"))
+        if acc is not None:
+            c.add(ramp(acc, 0.01, 0.10) * 0.10 * mx, f"Croissance du CA qui accélère ({pct(acc, 1)} {fd.get('accel_basis', '')})"
+                  if acc > 0 else "", src, "acceleration_ca")
+        mc = _v(fd.get("op_margin_chg"))
+        if mc is not None:
+            c.add(ramp(mc, 0.005, 0.05) * 0.10 * mx, f"Marge opérationnelle en amélioration : {mc * 100:+.1f} pt "
+                  f"({fd.get('margin_basis', '')}, à {fd['op_margin'] * 100:.1f} %)" if mc > 0 else "", src, "marges")
+        eg = _v(fd.get("earningsGrowth") or fd.get("earningsQuarterlyGrowth"))
+        c.add(ramp(eg, 0.05, 0.40) * 0.08 * mx, f"Bénéfices {pct(eg, 0)} sur un an", src, "croissance_benefices")
         ne = fd.get("next_earnings")
         if ne:
             days = (datetime.fromisoformat(ne.replace("Z", "+00:00")) - datetime.now(timezone.utc)).days
             if 3 <= days <= 30 and ((rg or 0) > 0.05 or (su or 0) > 0):
-                c.add(0.12 * mx, f"Résultats attendus dans {days} j, avec des fondamentaux en amélioration", src, "resultats_proches")
+                c.add(0.05 * mx, f"Résultats attendus dans {days} j, avec des fondamentaux en amélioration", src, "resultats_proches")
+        nb, ns, nn = fd.get("insider_buys_6m"), fd.get("insider_sells_6m"), _v(fd.get("insider_net_shares_6m"))
+        if nb and nn and nn > 0 and nb >= 2:
+            c.add(0.08 * mx, f"Achats d'initiés : {nb} achats contre {ns or 0} ventes sur 6 mois (signal à interpréter avec prudence)",
+                  src, "inities")
     cats = news.get("positive_catalysts", [])
     if cats:
-        best = cats[0]
-        c.add(min(1, best["impact"] / 2) * 0.24 * mx,
-              f"Catalyseur : {', '.join(best['tags']) or 'actualité positive'} — « {best['title'][:100]} » ({best['source']})",
-              best["link"], "catalyseur_news")
+        scored = []
+        for e in cats:
+            r = contract_ratio(e, fd)
+            scored.append((max(min(1, e["impact"] / 2), ramp(r, 0.02, 0.5) if r else 0), r, e))
+        val, r, best = max(scored, key=lambda x: (x[0], x[1] or 0))
+        txt = f"Catalyseur : {', '.join(best['tags']) or 'actualité positive'} — « {best['title'][:100]} » ({best['source']})"
+        if r:
+            txt += (f". Montant annoncé ≈ {r:.1f}× le chiffre d'affaires annuel" if r >= 1
+                    else f". Montant annoncé ≈ {r * 100:.0f} % du chiffre d'affaires annuel")
+        c.add(val * 0.32 * mx, txt, best["link"], "catalyseur_news" if not r or r < 0.2 else "contrat_majeur")
     return c
 
 
@@ -275,9 +344,9 @@ def score_stocks(universe, C, V, bench_by_ticker, fund, news_events, news_summ):
         rs = Comp("relative_strength", "Force relative et secteur", W["relative_strength"])
         r20p, r60p, sp = _v(lv["rs20_pct"][t]), _v(lv["rs60_pct"][t]), _v(lsec.get(t))
         rs.add(ramp(r20p, 0.5, 0.95) * 0.55 * rs.max, f"Surperforme l'indice de {pct(_v(lv['rs20'][t]), 0)} sur 20 j "
-               f"(top {100 - (r20p or 0) * 100:.0f} %)", src, "force_relative")
+               f"(top {max(1, 100 - (r20p or 0) * 100):.0f} %)", src, "force_relative")
         rs.add(ramp(r60p, 0.5, 0.95) * 0.25 * rs.max, f"Surperformance sur 60 j : {pct(_v(lv['rs60'][t]), 0)}", src, "force_relative_60")
-        rs.add((sp or 0) * 0.20 * rs.max, f"Secteur {sectors.get(t)} dans le top {100 - (sp or 0) * 100:.0f} % des secteurs", src, "rotation")
+        rs.add((sp or 0) * 0.20 * rs.max, f"Secteur {sectors.get(t)} parmi les {max(1, 100 - (sp or 0) * 100):.0f} % de secteurs les plus forts", src, "rotation")
         comps.append(rs.done())
         comps.append(analysts_comp(fd, W["analysts"]).done())
         comps.append(news_comp(nw, W["news"]).done())
@@ -285,7 +354,9 @@ def score_stocks(universe, C, V, bench_by_ticker, fund, news_events, news_summ):
                  "sentiment7": nw.get("sentiment7"),
                  "dilution_news": any("Émission / dilution" in e["tags"] for e in nw.get("negative_events", [])),
                  "eps_down": (_v((fd or {}).get("eps_rev30_0y")) or 0) < -0.02,
-                 "upgrades": (fd or {}).get("upgrades_30d") or 0, "downgrades": (fd or {}).get("downgrades_30d") or 0}
+                 "upgrades": (fd or {}).get("upgrades_30d") or 0, "downgrades": (fd or {}).get("downgrades_30d") or 0,
+                 "mcap": _v((fd or {}).get("marketCap")), "spread": _v((fd or {}).get("spread_pct")),
+                 "shares_growth": _v((fd or {}).get("shares_growth")), "shares_basis": (fd or {}).get("shares_basis")}
         flags, pen = risk_engine("stock", lv, t, extra, vola_med)
         fin = finalize(comps, flags, pen)
         m = meta[t]
@@ -316,7 +387,8 @@ def prescreen_stocks(C, V, bench_by_ticker, n):
 # --------------------------------------------------------------------------
 # CRYPTO
 # --------------------------------------------------------------------------
-def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ):
+def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ, det=None):
+    det = det or {}
     from .crypto import snapshot_change
     W = CFG["weights"]["crypto"]
     f = F.compute(C, V, btc)
@@ -361,24 +433,34 @@ def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ
             else:
                 oc.miss("historique de TVL de la chaîne en cours de constitution")
         if not (p or fe or dx or ch):
-            oc.miss("aucune donnée on-chain gratuite pour ce token (flux d'exchanges non couverts)")
+            oc.miss("aucune donnée on-chain gratuite pour ce token")
+        oc.miss("adresses actives, flux nets des exchanges et achats des baleines : non disponibles en gratuit")
         # Catalyseurs et développement
         ca = Comp("catalysts", "Catalyseurs et développement", W["catalysts"])
         cats = nw.get("positive_catalysts", [])
         if cats:
             b = cats[0]
-            ca.add(min(1, b["impact"] / 2) * 0.45 * ca.max,
+            ca.add(min(1, b["impact"] / 2) * 0.40 * ca.max,
                    f"Catalyseur : {', '.join(b['tags']) or 'actualité positive'} — « {b['title'][:100]} » ({b['source']})",
                    b["link"], "catalyseur_news")
         if fe and fe.get("t30") and mcap:
             rev_y = fe["t30"] * 365 / 30
             ps = mcap / rev_y if rev_y else None
             if ps:
-                ca.add(ramp(-math.log10(ps), -math.log10(60), -math.log10(3)) * 0.35 * ca.max,
+                ca.add(ramp(-math.log10(ps), -math.log10(60), -math.log10(3)) * 0.25 * ca.max,
                        f"Valorisation : P/S {ps:.1f}× ({rev_y / 1e6:.1f} M$ de revenus annualisés)", "DefiLlama + CoinGecko", "ps")
         if fe and (fe.get("chg30") or 0) > 0.1:
-            ca.add(0.20 * ca.max, "Revenus en croissance : le protocole gagne plus", "DefiLlama", "croissance_revenus")
-        ca.miss("activité de développement (GitHub) non suivie en version gratuite")
+            ca.add(0.15 * ca.max, "Revenus en croissance : le protocole gagne plus", "DefiLlama", "croissance_revenus")
+        dd = det.get(cid)
+        if dd and dd.get("commits_4w") is not None:
+            cm = dd["commits_4w"]
+            ca.add(ramp(cm, 10, 120) * 0.20 * ca.max, f"Développement actif : {cm} commits sur 4 semaines (GitHub)",
+                   "CoinGecko (GitHub)", "developpement")
+        elif dd:
+            ca.miss("pas de dépôt GitHub public suivi")
+        else:
+            ca.miss("activité de développement non vérifiée (hors candidats du jour)")
+        ca.miss("calendrier des déblocages de tokens : non disponible en gratuit (dilution estimée via capi/FDV)")
         # Flux de capitaux et dérivés
         fl = Comp("flows_derivatives", "Flux et dérivés", W["flows_derivatives"])
         d = deriv.get(sym)
@@ -389,9 +471,16 @@ def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ
             r7 = _v(c.get("price_change_percentage_7d_in_currency"))
             r7 = r7 / 100 if r7 is not None else None
             if oi7 is not None:
+                # L'intérêt ouvert seul ne dit rien du sens du prix : il ne compte que si le marché est sain
+                healthy = (fr is None or fr <= CFG["risk"]["funding_hot"]) and (r7 or 0) > -0.05
                 calm = 1.0 if (r7 or 0) < 0.10 else 0.5
-                fl.add(ramp(oi7, 0.05, 0.40) * calm * 0.5 * fl.max,
-                       f"Intérêt ouvert {pct(oi7, 0)} en 7 j (prix {pct(r7, 0)}) : capitaux qui entrent", src, "open_interest")
+                if healthy:
+                    fl.add(ramp(oi7, 0.05, 0.40) * calm * 0.5 * fl.max,
+                           f"Intérêt ouvert {pct(oi7, 0)} en 7 j avec un marché sain (prix {pct(r7, 0)}, financement non surchargé)",
+                           src, "open_interest")
+                elif oi7 > 0.05:
+                    fl.add(0, f"✗ Intérêt ouvert {pct(oi7, 0)} mais marché malsain (prix {pct(r7, 0)} ou financement surchargé) : non compté",
+                           src)
             else:
                 fl.miss("historique de l'intérêt ouvert en cours de constitution (7 j nécessaires)")
             if fr is not None:
@@ -407,13 +496,27 @@ def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ
         else:
             fl.miss("pas de contrat perpétuel recensé")
         # Sentiment
-        se = Comp("sentiment", "Sentiment de marché", W["sentiment"])
+        se = Comp("sentiment", "Sentiment et marché global", W["sentiment"])
+        r7s = _v(c.get("price_change_percentage_7d_in_currency"))
+        euphoric = (r7s or 0) > 40
+        wg = snapshot_change(snaps, "watch", cid, 7)
         if cid in trending:
-            se.add(0.4 * se.max, f"Parmi les recherches tendance sur CoinGecko (n° {trending.index(cid) + 1})", src, "tendance")
+            if euphoric:
+                se.add(0, f"✗ Tendance sur CoinGecko mais déjà +{r7s:.0f} % en 7 j : emballement, non compté", src)
+            else:
+                se.add(0.3 * se.max, f"Parmi les recherches tendance sur CoinGecko (n° {trending.index(cid) + 1})", src, "tendance")
         s7 = nw.get("sentiment7")
         if s7 is not None:
-            se.add(ramp(s7, 0.05, 0.6) * 0.4 * se.max, f"Sentiment des actualités {s7:+.2f} ({nw.get('count7', 0)} articles 7 j)",
+            se.add(ramp(s7, 0.05, 0.6) * 0.3 * se.max, f"Sentiment des actualités {s7:+.2f} ({nw.get('count7', 0)} articles 7 j)",
                    "flux RSS", "sentiment")
+        if wg is not None:
+            if 0.01 <= wg <= 0.25:
+                se.add(ramp(wg, 0.01, 0.08) * 0.2 * se.max, f"Intérêt en hausse sans emballement : {pct(wg, 1)} d'utilisateurs "
+                       "le suivent sur CoinGecko en 7 j", src, "interet")
+            elif wg > 0.25:
+                se.add(0, f"✗ Intérêt en forte hausse ({pct(wg, 0)} en 7 j) : emballement possible, non compté", src)
+        else:
+            se.miss("évolution de l'intérêt des utilisateurs en cours de constitution (7 j nécessaires)")
         if fng_now is not None and 20 <= fng_now <= 60 and (_v(lv["rs20_pct"][cid]) or 0) > 0.6:
             se.add(0.2 * se.max, f"Résiste dans un marché prudent (Fear & Greed {fng_now})", "alternative.me", "regime")
         comps = [vc.done(), oc.done(), technical_comp(W["technical"], lv, cid, src).done(), ca.done(), fl.done(), se.done()]

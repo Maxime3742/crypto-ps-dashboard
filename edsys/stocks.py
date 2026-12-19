@@ -176,7 +176,8 @@ def fundamentals(ticker):
     info = _safe(lambda: tk.info, {}) or {}
     for k in ("longName", "sector", "industry", "marketCap", "currency", "exchange", "revenueGrowth",
               "earningsGrowth", "earningsQuarterlyGrowth", "profitMargins", "averageVolume",
-              "sharesOutstanding", "recommendationMean", "numberOfAnalystOpinions", "forwardPE", "trailingPE"):
+              "sharesOutstanding", "recommendationMean", "numberOfAnalystOpinions", "forwardPE", "trailingPE",
+              "totalRevenue", "bid", "ask", "heldPercentInsiders"):
         v = info.get(k)
         out[k] = None if (isinstance(v, float) and np.isnan(v)) else v
     ed = _safe(lambda: tk.get_earnings_dates(limit=8))
@@ -213,7 +214,75 @@ def fundamentals(ticker):
                 {"date": iso(i.to_pydatetime()), "firm": str(r.get("Firm", "")), "action": str(r[ac]),
                  "to": str(r.get("ToGrade", "")), "from": str(r.get("FromGrade", ""))}
                 for i, r in recent.sort_index(ascending=False).head(6).iterrows()]
+    out.update(_quarterly(tk))
+    ins = _safe(lambda: tk.insider_purchases)
+    if ins is not None and len(ins):
+        try:
+            lab = ins.columns[0]
+            rows = {str(r[lab]).strip().lower(): r for _, r in ins.iterrows()}
+            buy, sell = rows.get("purchases"), rows.get("sales")
+            out["insider_buys_6m"] = int(buy.get("Trans") or 0) if buy is not None else None
+            out["insider_sells_6m"] = int(sell.get("Trans") or 0) if sell is not None else None
+            net = rows.get("net shares purchased (sold)")
+            out["insider_net_shares_6m"] = float(net.get("Shares")) if net is not None and net.get("Shares") == net.get("Shares") else None
+        except Exception:
+            pass
+    b, a = out.get("bid"), out.get("ask")
+    out["spread_pct"] = (a - b) / ((a + b) / 2) if b and a and a > b > 0 else None
     write_json(path, out)
+    return out
+
+
+def _row(df, names):
+    for n in names:
+        if n in df.index:
+            return df.loc[n].astype(float)
+    return None
+
+
+def _quarterly(tk):
+    """Accélération du chiffre d'affaires, évolution des marges et nombre d'actions (comptes trimestriels)."""
+    out = {}
+    inc = _safe(lambda: tk.quarterly_income_stmt)
+    if inc is not None and len(inc.columns) >= 3:
+        inc = inc[sorted(inc.columns, reverse=True)]           # du plus récent au plus ancien
+        rev = _row(inc, ["Total Revenue", "Operating Revenue"])
+        opi = _row(inc, ["Operating Income", "EBIT"])
+        if rev is not None:
+            r = rev.values
+            if len(r) >= 6 and r[4] and r[5]:
+                out["rev_yoy_q"] = r[0] / r[4] - 1
+                out["rev_accel"] = (r[0] / r[4] - 1) - (r[1] / r[5] - 1)
+                out["accel_basis"] = "sur un an, trimestre le plus récent vs le précédent"
+            elif len(r) >= 5 and r[4]:
+                out["rev_yoy_q"] = r[0] / r[4] - 1
+                if r[1] and r[2]:
+                    out["rev_accel"] = (r[0] / r[1] - 1) - (r[1] / r[2] - 1)
+                    out["accel_basis"] = "d'un trimestre sur l'autre"
+            elif len(r) >= 3 and r[1] and r[2]:
+                out["rev_accel"] = (r[0] / r[1] - 1) - (r[1] / r[2] - 1)
+                out["accel_basis"] = "d'un trimestre sur l'autre"
+            if opi is not None and r[0]:
+                o = opi.values
+                m0 = o[0] / r[0]
+                ref = 4 if len(r) >= 5 and r[4] else 1
+                if r[ref]:
+                    out["op_margin"] = m0
+                    out["op_margin_chg"] = m0 - o[ref] / r[ref]
+                    out["margin_basis"] = "vs le même trimestre l'an dernier" if ref == 4 else "vs le trimestre précédent"
+    bs = _safe(lambda: tk.quarterly_balance_sheet)
+    if bs is not None and len(bs.columns) >= 2:
+        bs = bs[sorted(bs.columns, reverse=True)]
+        sh = _row(bs, ["Ordinary Shares Number", "Share Issued"])
+        if sh is not None:
+            v = [x for x in sh.values if x == x and x > 0]
+            if len(v) >= 2:
+                ref = v[min(4, len(v) - 1)]
+                out["shares_growth"] = v[0] / ref - 1
+                out["shares_basis"] = f"sur {min(4, len(v) - 1)} trimestre(s)"
+    for k, v in list(out.items()):
+        if isinstance(v, float) and (np.isnan(v) or np.isinf(v)):
+            out[k] = None
     return out
 
 

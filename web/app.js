@@ -6,7 +6,8 @@ const money = (v, cur) => v == null ? 'n.d.' : (v >= 1e12 ? (v/1e12).toFixed(2)+
 const price = (v, cur) => v == null ? 'n.d.' : (v >= 100 ? v.toFixed(2) : v >= 1 ? v.toFixed(3) : v.toPrecision(3)) + (cur && cur !== 'USD' ? ' ' + cur : ' $');
 const pct = (v, d = 1) => v == null ? '<span class="muted">n.d.</span>' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${(v*100).toFixed(d)} %</span>`;
 const pctTxt = (v, d = 1) => v == null ? 'n.d.' : `${v >= 0 ? '+' : ''}${(v*100).toFixed(d)} %`;
-const tierTag = t => t ? `<span class="tier t-${t.split(' ')[0]}">${esc(t)}</span>` : '';
+const TIER_FR = {'WATCH': 'À surveiller', 'INTERESTING': 'Configuration intéressante', 'HIGH CONVICTION SETUP': 'Signaux multiples très forts'};
+const tierTag = t => t ? `<span class="tier t-${t.split(' ')[0]}" title="${esc(t)}">${esc(TIER_FR[t] || t)}</span>` : '';
 const ago = iso => { if (!iso) return 'jamais'; const m = (Date.now() - Date.parse(iso)) / 6e4; return m < 90 ? `il y a ${Math.round(m)} min` : m < 2880 ? `il y a ${Math.round(m/60)} h` : `il y a ${Math.round(m/1440)} j`; };
 const fileId = a => `${a.type}_${String(a.id).replace(/\^/g,'_').replace(/\//g,'_')}`;
 const link = a => `#asset:${a.type}:${encodeURIComponent(a.id)}`;
@@ -56,13 +57,14 @@ async function overview() {
   <section class="hero"><h1>${hc + it ? `${hc + it} configurations à étudier aujourd'hui` : 'Aucune configuration forte pour l\'instant'}</h1>
   <p class="muted">${S.counts.stock} actions (États-Unis et Europe) et ${S.counts.crypto} cryptos analysées. Mise à jour ${ago(S.generated_at)}.</p></section>
   <section class="kpis">
-    <div class="kpi"><b style="color:var(--hi)">${hc}</b><span>High conviction (80+)</span></div>
-    <div class="kpi"><b style="color:var(--warn)">${it}</b><span>Interesting (65–79)</span></div>
-    <div class="kpi"><b style="color:#9db8ff">${wa}</b><span>Watch (50–64)</span></div>
+    <div class="kpi"><b style="color:var(--hi)">${hc}</b><span>Signaux multiples très forts (80+)</span></div>
+    <div class="kpi"><b style="color:var(--warn)">${it}</b><span>Configurations intéressantes (65–79)</span></div>
+    <div class="kpi"><b style="color:#9db8ff">${wa}</b><span>À surveiller (50–64)</span></div>
     <div class="kpi"><b class="up">${nw.length}</b><span>Nouvelles détections</span></div>
     <div class="kpi"><b>${fg ? fg.value : 'n.d.'}</b><span>Fear &amp; Greed crypto${fg ? ' · ' + esc(fg.label) : ''}</span></div>
     <div class="kpi"><b class="${bad ? 'down' : 'up'}">${bad ? bad + ' en échec' : 'OK'}</b><span><a href="#sources">Sources de données</a></span></div>
   </section>
+  <div class="warnbox">Les seuils 50, 65 et 80 sont des hypothèses de départ, à calibrer avec le backtest. Un score de 85 ne veut pas dire 85 % de chances de hausse : c'est un nombre de signaux concordants.</div>
   ${nw.length ? `<h2>Nouvelles détections</h2><div class="grid3">${nw.slice(0, 9).map(card).join('')}</div>` : ''}
   <div class="grid2"><div><h2>Top 20 actions</h2>${table(st, {kind: 'stock'})}</div><div><h2>Top 20 crypto</h2>${table(cr, {kind: 'crypto'})}</div></div>`;
   bindRows();
@@ -85,7 +87,7 @@ function listView(kind) {
   <div class="filters">
     <label>Recherche<input id="f-q" value="${esc(f.q)}" placeholder="Nom ou symbole"></label>
     <label>Score min<input id="f-score" type="number" min="0" max="100" value="${f.score || ''}"></label>
-    <label>Niveau<select id="f-tier"><option value="">Tous</option>${['WATCH', 'INTERESTING', 'HIGH CONVICTION SETUP'].map(t => `<option ${f.tier === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label>Niveau<select id="f-tier"><option value="">Tous</option>${['WATCH', 'INTERESTING', 'HIGH CONVICTION SETUP'].map(t => `<option value="${t}" ${f.tier === t ? 'selected' : ''}>${TIER_FR[t]}</option>`).join('')}</select></label>
     <label>Capi. min (M)<input id="f-mcap" type="number" min="0" value="${f.mcap || ''}"></label>
     <label>Liquidité min (M/j)<input id="f-liq" type="number" min="0" step="0.5" value="${f.liq || ''}"></label>
     <label>Secteur<select id="f-sector"><option value="">Tous</option>${sectors.map(s => `<option ${f.sector === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
@@ -129,7 +131,7 @@ async function assetView(type, id) {
     <div>
       <div class="card"><h3>Risques détectés</h3>${a.risks.length ? a.risks.map(f => `<div class="flag">${esc(f.text)} <span class="muted small">(−${f.penalty})</span></div>`).join('') : '<p class="muted">Aucun risque majeur détecté par les règles.</p>'}
       <h3 style="margin-top:14px">Signaux contradictoires</h3>${a.contradictions.length ? a.contradictions.map(t => `<div class="con">${esc(t)}</div>`).join('') : '<p class="muted">Aucun.</p>'}</div>
-      ${a.similar ? `<div class="card" style="margin-top:16px"><h3>Comparaison historique</h3><p>Sur le backtest, les ${a.similar.signals} signaux de niveau ${esc(a.similar.tier)} ont donné une performance médiane de <b>${pctTxt(a.similar.median14)}</b> à 14 jours, ont battu l'indice dans <b>${(a.similar.precision14 * 100).toFixed(0)} %</b> des cas, avec une baisse moyenne maximale de ${pctTxt(a.similar.mae14)} en cours de route.</p><p class="muted small">${esc(a.similar.note)}. Les performances passées ne préjugent pas des futures.</p></div>` : ''}
+      ${a.similar ? `<div class="card" style="margin-top:16px"><h3>Comparaison historique</h3><p>Sur le backtest, les ${a.similar.signals} signaux de niveau « ${esc(TIER_FR[a.similar.tier] || a.similar.tier)} » ont donné une performance médiane de <b>${pctTxt(a.similar.median14)}</b> à 14 jours, ont battu l'indice dans <b>${(a.similar.precision14 * 100).toFixed(0)} %</b> des cas, avec une baisse moyenne maximale de ${pctTxt(a.similar.mae14)} en cours de route.</p><p class="muted small">${esc(a.similar.note)}. Les performances passées ne préjugent pas des futures.</p></div>` : ''}
       ${a.catalysts?.length ? `<div class="card" style="margin-top:16px"><h3>Catalyseurs</h3>${a.catalysts.map(newsItem).join('')}</div>` : ''}
       ${a.analyst_actions?.length ? `<div class="card" style="margin-top:16px"><h3>Actions d'analystes (30 j)</h3>${a.analyst_actions.map(x => `<div class="small">${esc(x.date.slice(0, 10))} · ${esc(x.firm)} : ${esc(x.action)} ${esc(x.from)} → ${esc(x.to)}</div>`).join('')}</div>` : ''}
       ${a.next_earnings ? `<p class="muted small">Prochains résultats : ${esc(a.next_earnings.slice(0, 10))}</p>` : ''}
@@ -212,9 +214,9 @@ function sourcesView() {
   ${s.map(([n, v]) => `<tr><td class="l">${v.url ? `<a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(n)}</a>` : esc(n)}</td><td class="${v.ok ? 'ok' : 'ko'}">${v.ok ? 'OK' : 'Échec'}</td><td>${ago(v.fetched_at)}</td><td>${v.count ?? '–'}</td><td class="l"><small style="max-width:420px;white-space:normal">${esc(v.detail)}</small></td></tr>`).join('')}
   </tbody></table></div>
   <h2>Méthode</h2><div class="grid2">
-  <div class="card"><h3>Actions (100 points)</h3><p class="small">Anomalie de volume 20 · Catalyseurs fondamentaux 25 · Structure technique 20 · Force relative et secteur 15 · Révisions des analystes 10 · Actualités 10. Les fondamentaux et analystes sont récupérés chaque jour pour les meilleurs candidats du pré-tri technique.</p></div>
-  <div class="card"><h3>Crypto (100 points)</h3><p class="small">Volume et liquidité 15 · On-chain (TVL, revenus, DEX) 20 · Structure technique 20 · Catalyseurs 20 · Flux et dérivés 15 · Sentiment 10. Les flux d'exchanges, déblocages de tokens et activité GitHub ne sont pas couverts en version gratuite.</p></div>
-  <div class="card"><h3>Règles de validation</h3><p class="small">Moins de 3 familles de signaux fortes : score plafonné à 64. Moins de 2 : plafonné à 49. Les risques (liquidité, volatilité, dilution, hausse déjà faite, actualités négatives, volume suspect, financement surchauffé) retirent jusqu'à 30 points.</p></div>
+  <div class="card"><h3>Actions (100 points)</h3><p class="small">Volume inhabituel 20 · Catalyseur fondamental 25 (résultats vs attentes, croissance et accélération du CA, marges, contrats rapportés au CA, partenariats, autorisations, produits, achats d'initiés) · Structure technique 20 (sortie de couloir avec volume 2–5×, RSI 50–70, moyenne 20 j reprise, moyenne 50 j, MACD, cassure de résistance, compression puis expansion) · Force relative et secteur 15 · Révisions des prévisions 10 · Sentiment et actualités 10.</p></div>
+  <div class="card"><h3>Crypto (100 points)</h3><p class="small">Volume et liquidité 15 · On-chain 20 (TVL, revenus, volumes DEX) · Structure technique 20 · Catalyseurs et développement 20 (actualités, P/S, commits GitHub) · Flux et dérivés 15 (intérêt ouvert compté seulement si le marché est sain, financement) · Sentiment 10 (intérêt en hausse sans emballement). Non couverts en gratuit : adresses actives, flux des exchanges, baleines, calendrier des déblocages.</p></div>
+  <div class="card"><h3>Règles de validation</h3><p class="small">Moins de 3 familles de signaux fortes : score plafonné à 64. Moins de 2 : plafonné à 49. Les risques (petite capitalisation, liquidité, écart achat-vente, actions en circulation en hausse, émission, dilution des tokens, hausse déjà faite, annonces non vérifiées, manipulation possible, financement surchauffé) retirent jusqu'à 30 points.</p></div>
   <div class="card"><h3>Limites</h3><p class="small">Données gratuites, parfois en retard ou incomplètes. Les cours européens sont en devise locale (pence pour Londres). Classement par mots-clés, pas par IA. Outil de recherche, pas un conseil d'investissement.</p></div></div>`;
 }
 

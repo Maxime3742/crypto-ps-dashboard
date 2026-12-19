@@ -49,6 +49,8 @@ RULES = [
     (r"\b(bankrupt|insolven|chapter 11|default)\w*", -1.0, 3, "Faillite"),
     (r"\b(recall|halt|suspend)\w*", -0.5, 2, "Rappel / suspension"),
     (r"\b(layoffs?|job cuts)\b", -0.2, 1, "Licenciements"),
+    (r"\b(insider|director|ceo|cfo)\b.{0,30}\b(buys?|bought|purchases?|purchased)\b", 0.4, 2, "Achat d'initié"),
+    (r"\b(raises?|lifts?|boosts?) (its )?(revenue|sales) (guidance|forecast|outlook)", 0.9, 3, "Prévisions de CA relevées"),
     (r"\b(regulat|approv|license|licence)\w*", 0.2, 1, "Réglementation"),
     (r"\b(plunge|plummet|tumble|crash|slump|sink)\w*", -0.4, 1, "Chute"),
     (r"\b(soar|surge|jump|rall(y|ies)|skyrocket)\w*", 0.3, 1, "Envolée (déjà en cours)"),
@@ -69,6 +71,21 @@ def credibility(source):
         if k in s:
             return v
     return 0.45
+
+
+AMOUNT = re.compile(r"(\$|US\$|€|£|EUR ?|USD ?)\s?(\d+(?:[.,]\d+)?)\s?(billion|bn|million|mln|mn|m|b)\b", re.I)
+
+
+def amount(title):
+    """Montant annoncé dans le titre (ex. « $500 million »), en unités de la devise citée."""
+    m = AMOUNT.search(title)
+    if not m:
+        return None, None
+    v = float(m.group(2).replace(",", "."))
+    unit = m.group(3).lower()
+    v *= 1e9 if unit in ("billion", "bn", "b") else 1e6
+    cur = {"$": "USD", "us$": "USD", "usd": "USD", "€": "EUR", "eur": "EUR", "£": "GBP"}.get(m.group(1).strip().lower(), "USD")
+    return v, cur
 
 
 def classify(title):
@@ -111,7 +128,8 @@ def _event(item, asset_type, asset_id, symbol, mcap=None):
             "asset_type": asset_type, "asset_id": asset_id, "symbol": symbol,
             "title": item["title"], "link": item["link"], "source": item["source"],
             "published": iso(item["published"]), "sentiment": round(sent, 2), "importance": imp,
-            "credibility": cred, "impact": round(abs(sent) * imp * cred * size, 2), "tags": tags}
+            "credibility": cred, "impact": round(abs(sent) * imp * cred * size, 2), "tags": tags,
+            "amount": amount(item["title"])[0], "amount_cur": amount(item["title"])[1]}
 
 
 def stock_news(stocks):

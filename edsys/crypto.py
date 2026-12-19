@@ -237,12 +237,39 @@ def fear_greed():
         return []
 
 
+def details(ids):
+    """Activité de développement (GitHub) et intérêt des utilisateurs CoinGecko, pour les candidats du jour."""
+    out, ok = {}, 0
+    for cid in ids:
+        try:
+            d = HTTP.get(f"{CG}/coins/{cid}", {"localization": "false", "tickers": "false", "market_data": "false",
+                                               "community_data": "true", "developer_data": "true", "sparkline": "false"},
+                         ttl=20 * 3600, tries=2)
+        except Exception as e:
+            log(f"  détail {cid}: {e}")
+            if "429" in str(e):
+                break
+            continue
+        dev = d.get("developer_data") or {}
+        out[cid] = {"commits_4w": dev.get("commit_count_4_weeks"), "prs_merged": dev.get("pull_requests_merged"),
+                    "stars": dev.get("stars"), "watchlist": d.get("watchlist_portfolio_users"),
+                    "votes_up": d.get("sentiment_votes_up_percentage"),
+                    "categories": d.get("categories") or []}
+        ok += 1
+    mark("CoinGecko (développement, intérêt)", ok > 0, f"{ok}/{len(ids)} candidats", ok)
+    return out
+
+
 # ---------------------------------------- instantanés quotidiens (OI, TVL chaînes)
-def update_snapshots(deriv, llama):
+def update_snapshots(deriv, llama, det=None):
     snaps = read_json(SNAP_FILE, {}) or {}
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    prev_watch = (snaps.get(day) or {}).get("watch", {})
+    watch = dict(prev_watch)
+    watch.update({k: v["watchlist"] for k, v in (det or {}).items() if v.get("watchlist")})
     snaps[day] = {"oi": {s: round(v["oi"]) for s, v in deriv.items()},
-                  "chain_tvl": {g: round(v["tvl"]) for g, v in llama.get("chains", {}).items()}}
+                  "chain_tvl": {g: round(v["tvl"]) for g, v in llama.get("chains", {}).items()},
+                  "watch": watch}
     for k in sorted(snaps)[:-120]:
         del snaps[k]
     write_json(SNAP_FILE, snaps)

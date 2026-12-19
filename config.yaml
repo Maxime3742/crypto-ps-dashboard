@@ -32,6 +32,10 @@ risk:
   max_penalty: 30
   stock_min_dollar_volume: 2000000      # $/jour (médiane 20 j)
   crypto_min_volume: 1000000            # $/24 h
+  stock_min_mcap: 300000000             # capitalisation minimale (devise locale)
+  crypto_min_mcap: 20000000
+  stock_max_spread: 0.01                # écart achat-vente > 1 %
+  stock_max_share_growth: 0.05          # actions en circulation +5 % sur un an
   crypto_wash_turnover: 1.0             # volume 24 h / capitalisation
   stock_max_ret5: 0.25
   stock_max_ret20: 0.50

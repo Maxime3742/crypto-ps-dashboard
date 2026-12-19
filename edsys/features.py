@@ -54,6 +54,31 @@ def compute(C, V, bench=None):
     f["vola20"] = r1.rolling(20, min_periods=15).std()
     f["dist_high252"] = C / C.rolling(252, min_periods=60).max() - 1
     f["dollar_vol"] = (C * V).rolling(20, min_periods=10).median()
+    # Moyenne 20 j : le prix repasse au-dessus (dans les 5 derniers jours)
+    sma20 = C.rolling(20, min_periods=15).mean()
+    f["above20"] = (C > sma20).astype(float)
+    fresh20 = ((C > sma20) & (C.shift(1) <= sma20.shift(1))).astype(float)
+    f["cross20"] = fresh20.rolling(5, min_periods=1).max() * f["above20"]
+    # MACD (12, 26, 9) : croisement haussier dans les 5 derniers jours
+    macd = C.ewm(span=12, adjust=False).mean() - C.ewm(span=26, adjust=False).mean()
+    sig = macd.ewm(span=9, adjust=False).mean()
+    xup = ((macd > sig) & (macd.shift(1) <= sig.shift(1))).astype(float)
+    f["macd_cross"] = xup.rolling(5, min_periods=1).max() * (macd > sig).astype(float)
+    f["macd_hist"] = (macd - sig) / C
+    # RSI dans la zone 50–70 (élan sans surchauffe)
+    rsi = f["rsi"]
+    f["rsi_zone"] = (((rsi >= 50) & (rsi <= 70)).astype(float)
+                     + (((rsi >= 45) & (rsi < 50)) | ((rsi > 70) & (rsi <= 75))).astype(float) * 0.5).where(rsi.notna())
+    # Volatilité : compression puis expansion
+    f["bb_expand"] = ((bw / bw.shift(5) > 1.15) & (f["was_tight"] > 0)).astype(float)
+    # Configuration préférée : plusieurs semaines dans un couloir étroit, puis départ avec
+    # un volume 2× à 5× la normale, sans avoir encore explosé.
+    hi40 = C.shift(1).rolling(40, min_periods=30).max()
+    lo40 = C.shift(1).rolling(40, min_periods=30).min()
+    f["range40"] = hi40 / lo40 - 1
+    f["early_breakout"] = (((f["range40"] <= 0.25) & (C >= hi40 * 0.98) & (f["ret5"] > 0)
+                            & (f["ret20"] < 0.25)).astype(float)
+                           * ramp(f["vol_ratio5"].combine(f["vol_ratio1"], np.fmax), 1.8, 3.0))
     if bench is not None:
         if isinstance(bench, dict):
             b20 = pd.DataFrame({c: bench[c] / bench[c].shift(20) - 1 for c in C.columns}).reindex(C.index)
@@ -84,16 +109,22 @@ def volume_points(f, mx):
     return ((a.fillna(0) + b.fillna(0) + c.fillna(0)) * mx)
 
 
+TECH_W = {"squeeze": 0.10, "pressure": 0.10, "breakout": 0.15, "trend": 0.15, "rsi": 0.10, "macd": 0.10,
+          "expansion": 0.05, "early": 0.25}
+
+
 def technical_points(f, mx):
-    squeeze = (1 - f["bb_pct"]).where(f["bb_pct"] < 0.5, 0).fillna(0) * 2       # bande étroite
-    squeeze = clip01(squeeze)
+    squeeze = clip01((1 - f["bb_pct"]).where(f["bb_pct"] < 0.5, 0).fillna(0) * 2)       # bande étroite
     pressure = clip01(ramp(f["obv_slope"], 0.0, 0.35).fillna(0) * 0.6 + ramp(f["updown_vol"], 1.0, 1.8).fillna(0) * 0.4)
     brk = (f["breakout20"] * clip01(ramp(f["vol_ratio1"], 1.2, 2.5).fillna(0) * 0.7 + 0.3)
            + f["breakout55"] * 0.3) * (0.6 + 0.4 * f["was_tight"])
     brk = clip01(brk)
-    trend = (f["above50"].fillna(0) * 0.4 + f["sma50_200"].fillna(0) * 0.4
-             + (f["sma50_slope"] > 0).astype(float) * 0.2)
-    return (squeeze * 0.25 + pressure * 0.20 + brk * 0.30 + trend * 0.25) * mx
+    trend = clip01(f["cross20"].fillna(0) * 0.3 + f["above20"].fillna(0) * 0.15 + f["above50"].fillna(0) * 0.25
+                   + f["sma50_200"].fillna(0) * 0.15 + (f["sma50_slope"] > 0).astype(float) * 0.15)
+    W = TECH_W
+    return (squeeze * W["squeeze"] + pressure * W["pressure"] + brk * W["breakout"] + trend * W["trend"]
+            + f["rsi_zone"].fillna(0) * W["rsi"] + f["macd_cross"].fillna(0) * W["macd"]
+            + f["bb_expand"].fillna(0) * W["expansion"] + f["early_breakout"].fillna(0) * W["early"]) * mx
 
 
 def rs_points(f, mx, sector_pct=None):
