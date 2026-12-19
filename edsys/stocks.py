@@ -168,11 +168,11 @@ def fundamentals(ticker):
     """Fondamentaux, résultats, révisions d'analystes. Rien n'est inventé : None si absent."""
     path = FUND_DIR / f"{ticker.replace('^', '_')}.json"
     cached = read_json(path)
-    if cached and time.time() - cached.get("_ts", 0) < 20 * 3600:
+    if cached and cached.get("_v") == 2 and time.time() - cached.get("_ts", 0) < 20 * 3600:
         return cached
     import yfinance as yf
     tk = yf.Ticker(ticker)
-    out = {"_ts": time.time(), "ticker": ticker, "fetched_at": iso()}
+    out = {"_ts": time.time(), "_v": 2, "ticker": ticker, "fetched_at": iso()}
     info = _safe(lambda: tk.info, {}) or {}
     for k in ("longName", "sector", "industry", "marketCap", "currency", "exchange", "revenueGrowth",
               "earningsGrowth", "earningsQuarterlyGrowth", "profitMargins", "averageVolume",
