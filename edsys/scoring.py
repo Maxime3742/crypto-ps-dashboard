@@ -107,6 +107,65 @@ def technical_comp(mx, lv, i, src):
     return c
 
 
+def crypto_volume_comp(mx, lv, i, src):
+    """Version crypto : le volume compte surtout quand il monte AVANT le prix."""
+    W = F.CRYPTO_VOL_W
+    c = Comp("volume_liquidity", "Volume et liquidité", mx)
+    g = lambda k: _v(lv[k][i])
+    vr5, vr1, ud, r5, fresh, build = g("vol_ratio5"), g("vol_ratio1"), g("updown_vol"), g("ret5"), g("fresh"), g("vol_build")
+    if vr5 is None:
+        c.miss("historique de volume insuffisant")
+    if build:
+        c.add(build * W["build"] * mx, f"Volume 5 j à {vr5:.1f}× la normale alors que le prix bouge peu ({pct(r5, 0)} sur 5 j) : "
+              "intérêt qui monte avant le prix", src, "volume_avant_prix")
+    elif vr5 and vr5 > 1.5 and (r5 or 0) > 0.15:
+        c.add(0, f"✗ Volume {vr5:.1f}× la normale, mais le prix a déjà pris {pct(r5, 0)} sur 5 j : non compté", src)
+    if ud and fresh:
+        c.add(ramp(ud, 1.1, 2.0) * fresh * W["pressure"] * mx,
+              f"Volume des jours de hausse {ud:.1f}× celui des jours de baisse (20 j)", src, "pression_achat")
+    if vr1 and fresh:
+        c.add(ramp(vr1, 1.5, 4.0) * fresh * W["spike"] * mx, f"Pic de volume du jour : {vr1:.1f}× la médiane 20 j", src, "pic_volume")
+    return c
+
+
+def crypto_technical_comp(mx, lv, i, src):
+    """Version crypto : accumulation, compression et couloir, plutôt que tendance déjà lancée."""
+    W = F.CRYPTO_TECH_W
+    c = Comp("technical", "Structure technique", mx)
+    g = lambda k: _v(lv[k][i])
+    bbp, obv, ud, r20, rng40, pos = g("bb_pct"), g("obv_slope"), g("updown_vol"), g("ret20"), g("range40"), g("pos40")
+    fresh = g("fresh") or 0
+    if bbp is None:
+        c.miss("moins de 60 jours d'historique")
+    qa = g("quiet_accum")
+    if qa:
+        c.add(qa * W["accum"] * mx, f"★ Accumulation discrète : OBV {pct(obv, 0)} du volume 20 j"
+              + (f", volume acheteur {ud:.1f}× le vendeur" if ud else "") + f", alors que le prix est à {pct(r20, 0)} sur 20 j",
+              src, "accumulation_discrete")
+    elif (obv or 0) > 0.15 and (r20 or 0) > 0.2:
+        c.add(0, f"✗ Achats nets (OBV {pct(obv, 0)}), mais le prix a déjà pris {pct(r20, 0)} sur 20 j : non compté", src)
+    co = g("coil")
+    if co:
+        c.add(co * W["coil"] * mx, f"★ Ressort comprimé : {rng40 * 100:.0f} % d'amplitude sur 8 semaines, prix dans le haut "
+              f"du couloir ({pos * 100:.0f} %) sans en être sorti", src, "couloir")
+    if bbp is not None and bbp < 0.5:
+        c.add(min(1, (1 - bbp) * 2) * W["squeeze"] * mx,
+              f"Compression : bandes de Bollinger parmi les {bbp * 100:.0f} % les plus étroites sur 6 mois", src, "consolidation")
+    early = g("early_breakout")
+    if early and fresh:
+        vr = max(g("vol_ratio5") or 0, g("vol_ratio1") or 0)
+        c.add(early * fresh * W["early"] * mx, f"Sortie de couloir tout juste amorcée avec un volume {vr:.1f}× la normale "
+              f"({pct(r20, 0)} sur 20 j)", src, "sortie_de_couloir")
+    rn, rsi = g("rsi_neutral"), g("rsi")
+    if rn:
+        c.add(rn * W["rsi"] * mx, f"RSI {rsi:.0f} : neutre, l'élan n'a pas encore démarré", src, "rsi")
+    if g("base_ok"):
+        c.add(W["base"] * mx, "Pas de tendance de fond baissière (moyenne 50 j stable ou en hausse)", src, "base")
+    if g("macd_cross") and fresh:
+        c.add(fresh * W["macd"] * mx, "Croisement haussier du MACD (5 derniers jours)", src, "macd")
+    return c
+
+
 # --------------------------------------------------------------------------
 # Risque et validation
 # --------------------------------------------------------------------------
@@ -119,7 +178,12 @@ def risk_engine(kind, lv, i, extra, vola_median):
 
     r5, r20, rsi, vola = _v(lv["ret5"][i]), _v(lv["ret20"][i]), _v(lv["rsi"][i]), _v(lv["vola20"][i])
     mx5, mx20 = (R["stock_max_ret5"], R["stock_max_ret20"]) if kind == "stock" else (R["crypto_max_ret5"], R["crypto_max_ret20"])
-    if (r5 or 0) > mx5 or (r20 or 0) > mx20:
+    if kind == "crypto":
+        ep = max(ramp(r5, R["crypto_ext_ret5_lo"], R["crypto_ext_ret5_hi"]),
+                 ramp(r20, R["crypto_ext_ret20_lo"], R["crypto_ext_ret20_hi"])) * R["crypto_ext_penalty"]
+        if ep >= 1:
+            flag(round(ep, 1), f"Déjà monté ({pct(r5, 0)} sur 5 j, {pct(r20, 0)} sur 20 j) : on arrive après le départ", "extension")
+    elif (r5 or 0) > mx5 or (r20 or 0) > mx20:
         flag(10, f"Déjà fortement monté ({pct(r5, 0)} sur 5 j, {pct(r20, 0)} sur 20 j) : le mouvement n'est plus précoce", "extension")
     if (rsi or 0) > 78:
         flag(3, f"Suracheté (RSI {rsi:.0f})", "rsi")
@@ -405,10 +469,8 @@ def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ
         vol, mcap, fdv = _v(c.get("total_volume")), _v(c.get("market_cap")), _v(c.get("fully_diluted_valuation"))
         src = "CoinGecko"
         # Volume et liquidité
-        vc = price_volume_comp("volume_liquidity", "Volume et liquidité", W["volume_liquidity"], lv, cid, src)
-        vc.points *= 0.75
-        for r in vc.reasons:
-            r["points"] = round(r["points"] * 0.75, 1)
+        vc = crypto_volume_comp(W["volume_liquidity"] * 0.75, lv, cid, src)
+        vc.max = W["volume_liquidity"]
         turn = vol / mcap if vol and mcap else None
         if turn is not None and 0.03 <= turn <= 0.6:
             vc.add(0.15 * vc.max, f"Rotation saine : volume 24 h = {turn * 100:.0f} % de la capitalisation", src, "rotation")
@@ -501,7 +563,9 @@ def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ
         euphoric = (r7s or 0) > 40
         wg = snapshot_change(snaps, "watch", cid, 7)
         if cid in trending:
-            if euphoric:
+            if (r7s or 0) > CFG["risk"]["crypto_trending_max_7d"] * 100:
+                se.add(0, f"✗ Tendance sur CoinGecko, mais déjà {r7s:+.0f} % en 7 j : les gens regardent parce que ça a monté, non compté", src)
+            elif euphoric:
                 se.add(0, f"✗ Tendance sur CoinGecko mais déjà +{r7s:.0f} % en 7 j : emballement, non compté", src)
             else:
                 se.add(0.3 * se.max, f"Parmi les recherches tendance sur CoinGecko (n° {trending.index(cid) + 1})", src, "tendance")
@@ -517,9 +581,10 @@ def score_crypto(coins, C, V, btc, llama, deriv, snaps, trending, fng, news_summ
                 se.add(0, f"✗ Intérêt en forte hausse ({pct(wg, 0)} en 7 j) : emballement possible, non compté", src)
         else:
             se.miss("évolution de l'intérêt des utilisateurs en cours de constitution (7 j nécessaires)")
-        if fng_now is not None and 20 <= fng_now <= 60 and (_v(lv["rs20_pct"][cid]) or 0) > 0.6:
+        if fng_now is not None and 20 <= fng_now <= 60 and (_v(lv["rs20_pct"][cid]) or 0) > 0.6 \
+                and (_v(lv["ret20"][cid]) or 0) < 0.15:
             se.add(0.2 * se.max, f"Résiste dans un marché prudent (Fear & Greed {fng_now})", "alternative.me", "regime")
-        comps = [vc.done(), oc.done(), technical_comp(W["technical"], lv, cid, src).done(), ca.done(), fl.done(), se.done()]
+        comps = [vc.done(), oc.done(), crypto_technical_comp(W["technical"], lv, cid, src).done(), ca.done(), fl.done(), se.done()]
         extra = {"volume": vol, "mcap": mcap, "fdv": fdv, "funding": fr,
                  "negative_events": nw.get("negative_events", []), "positive_catalysts": cats,
                  "sentiment7": s7}

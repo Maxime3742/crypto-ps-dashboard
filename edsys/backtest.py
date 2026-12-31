@@ -20,9 +20,10 @@ def partial_score(kind, f, sectors=None):
         ext = (f["ret5"] > CFG["risk"]["stock_max_ret5"]) | (f["ret20"] > CFG["risk"]["stock_max_ret20"])
     else:
         W = CFG["weights"]["crypto"]
-        pts = F.volume_points(f, W["volume_liquidity"] * 0.75) + F.technical_points(f, W["technical"])
+        pts = F.crypto_volume_points(f, W["volume_liquidity"] * 0.75) + F.crypto_technical_points(f, W["technical"])
         mx = W["volume_liquidity"] * 0.75 + W["technical"]
-        ext = (f["ret5"] > CFG["risk"]["crypto_max_ret5"]) | (f["ret20"] > CFG["risk"]["crypto_max_ret20"])
+        pen = F.crypto_extension_penalty(f, CFG["risk"])
+        return ((pts - pen) / mx * 100).clip(lower=0)
     score = pts / mx * 100
     score = score - ext.astype(float) * 10 / mx * 100
     return score.clip(lower=0)

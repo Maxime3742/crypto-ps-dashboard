@@ -48,7 +48,8 @@ def run_crypto():
         from edsys import features as F
         f = F.compute(C, V, C["bitcoin"] if "bitcoin" in C else None)
         W = CFG["weights"]["crypto"]
-        pts = (F.volume_points(f, W["volume_liquidity"]) + F.technical_points(f, W["technical"])).iloc[-1]
+        pts = (F.crypto_volume_points(f, W["volume_liquidity"]) + F.crypto_technical_points(f, W["technical"])
+               - F.crypto_extension_penalty(f, CFG["risk"])).iloc[-1]
         top_mc = [c["id"] for c in coins[:25]]
         cands = list(dict.fromkeys(list(pts.sort_values(ascending=False).head(35).index) + top_mc))
         det = step("Développement et intérêt", crypto.details, cands, default={})

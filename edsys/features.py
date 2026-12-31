@@ -79,6 +79,26 @@ def compute(C, V, bench=None):
     f["early_breakout"] = (((f["range40"] <= 0.25) & (C >= hi40 * 0.98) & (f["ret5"] > 0)
                             & (f["ret20"] < 0.25)).astype(float)
                            * ramp(f["vol_ratio5"].combine(f["vol_ratio1"], np.fmax), 1.8, 3.0))
+    # --- Signaux "avant la hausse" (utilisés par la notation crypto) ---
+    # Position du prix dans son couloir de 40 j (0 = bas, 1 = haut)
+    f["pos40"] = ((C - lo40) / (hi40 - lo40).replace(0, np.nan)).clip(lower=0, upper=1.2)
+    # Fraîcheur : 1 tant que le prix n'a pas encore bougé, 0 une fois la hausse faite
+    f["fresh"] = (1 - np.fmax(ramp(f["ret5"], 0.08, 0.25), ramp(f["ret20"], 0.15, 0.45))).where(f["ret20"].notna())
+    # Prix "plat" sur 20 j : -15 % à +10 %
+    flat20 = (1 - ramp(f["ret20"], 0.06, 0.18)) * (1 - ramp(-f["ret20"], 0.15, 0.30))
+    # Accumulation discrète : on achète (OBV, volume des jours de hausse) sans que le prix ait monté
+    acc = clip01(ramp(f["obv_slope"], 0.05, 0.35) * 0.6 + ramp(f["updown_vol"], 1.1, 1.8) * 0.4)
+    f["quiet_accum"] = acc * flat20
+    # Volume qui monte alors que le prix reste calme sur 5 j
+    f["vol_build"] = ramp(f["vol_ratio5"], 1.2, 2.5) * (1 - ramp(f["ret5"].abs(), 0.05, 0.15))
+    # Ressort comprimé : couloir étroit, prix dans le haut du couloir, pas encore sorti
+    f["coil"] = (ramp(-f["range40"], -0.45, -0.20) * ramp(f["pos40"], 0.55, 0.85)
+                 * (C < hi40 * 1.03).astype(float) * flat20)
+    # RSI neutre (40–60) : ni survente, ni élan déjà lancé
+    f["rsi_neutral"] = (((rsi >= 42) & (rsi <= 60)).astype(float)
+                        + (((rsi >= 36) & (rsi < 42)) | ((rsi > 60) & (rsi <= 66))).astype(float) * 0.5).where(rsi.notna())
+    # Pas de tendance de fond baissière (moyenne 50 j qui ne plonge pas)
+    f["base_ok"] = (f["sma50_slope"] > -0.03).astype(float).where(f["sma50_slope"].notna())
     if bench is not None:
         if isinstance(bench, dict):
             b20 = pd.DataFrame({c: bench[c] / bench[c].shift(20) - 1 for c in C.columns}).reindex(C.index)
@@ -125,6 +145,35 @@ def technical_points(f, mx):
     return (squeeze * W["squeeze"] + pressure * W["pressure"] + brk * W["breakout"] + trend * W["trend"]
             + f["rsi_zone"].fillna(0) * W["rsi"] + f["macd_cross"].fillna(0) * W["macd"]
             + f["bb_expand"].fillna(0) * W["expansion"] + f["early_breakout"].fillna(0) * W["early"]) * mx
+
+
+# Notation crypto orientée "avant la hausse" : on récompense l'accumulation, la compression et
+# le volume qui monte sans le prix ; les signaux de tendance déjà lancée pèsent peu.
+CRYPTO_TECH_W = {"accum": 0.25, "coil": 0.20, "squeeze": 0.15, "early": 0.20, "rsi": 0.10, "base": 0.05, "macd": 0.05}
+CRYPTO_VOL_W = {"build": 0.50, "pressure": 0.30, "spike": 0.20}
+
+
+def crypto_volume_points(f, mx):
+    W = CRYPTO_VOL_W
+    fresh = f["fresh"].fillna(0)
+    spike = ramp(f["vol_ratio1"], 1.5, 4.0).fillna(0) * fresh
+    press = ramp(f["updown_vol"], 1.1, 2.0).fillna(0) * fresh
+    return (f["vol_build"].fillna(0) * W["build"] + press * W["pressure"] + spike * W["spike"]) * mx
+
+
+def crypto_technical_points(f, mx):
+    W = CRYPTO_TECH_W
+    squeeze = clip01((1 - f["bb_pct"]).where(f["bb_pct"] < 0.5, 0).fillna(0) * 2)
+    fresh = f["fresh"].fillna(0)
+    return (f["quiet_accum"].fillna(0) * W["accum"] + f["coil"].fillna(0) * W["coil"] + squeeze * W["squeeze"]
+            + f["early_breakout"].fillna(0) * fresh * W["early"] + f["rsi_neutral"].fillna(0) * W["rsi"]
+            + f["base_ok"].fillna(0) * W["base"] + f["macd_cross"].fillna(0) * fresh * W["macd"]) * mx
+
+
+def crypto_extension_penalty(f, R):
+    """Pénalité progressive : commence dès +10 % sur 5 j ou +20 % sur 20 j, maximale vers +30 % / +60 %."""
+    return np.fmax(ramp(f["ret5"], R["crypto_ext_ret5_lo"], R["crypto_ext_ret5_hi"]),
+                   ramp(f["ret20"], R["crypto_ext_ret20_lo"], R["crypto_ext_ret20_hi"])).fillna(0) * R["crypto_ext_penalty"]
 
 
 def rs_points(f, mx, sector_pct=None):

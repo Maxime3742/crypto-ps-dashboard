@@ -41,6 +41,13 @@ risk:
   stock_max_ret20: 0.50
   crypto_max_ret5: 0.35
   crypto_max_ret20: 0.80
+  # Crypto : pénalité progressive "déjà monté" (le but est d'arriver avant la hausse)
+  crypto_ext_penalty: 18                # points retirés au maximum
+  crypto_ext_ret5_lo: 0.10              # commence à +10 % sur 5 j…
+  crypto_ext_ret5_hi: 0.30              # …maximale à +30 %
+  crypto_ext_ret20_lo: 0.20             # commence à +20 % sur 20 j…
+  crypto_ext_ret20_hi: 0.60             # …maximale à +60 %
+  crypto_trending_max_7d: 0.10          # recherches tendance comptées seulement si < +10 % en 7 j
   crypto_min_circ_ratio: 0.35           # capi / FDV
   funding_hot: 0.0005                   # 0,05 % par 8 h
   vol_multiple: 3.0                     # volatilité > 3× la médiane de l'univers
